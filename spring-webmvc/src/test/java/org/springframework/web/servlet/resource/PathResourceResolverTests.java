@@ -15,6 +15,7 @@
  */
 package org.springframework.web.servlet.resource;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -218,6 +220,33 @@ public class PathResourceResolverTests {
 			this.relativePath = relativePath;
 			return this;
 		}
+	}
+
+	@Test  // CVE-2026-22745
+	public void shouldCheckExistsBeforeIsReadable(@TempDir Path tempDir) throws Exception {
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File missing = new File(tempDir.toFile(), "missing.css") {
+			@Override
+			public boolean exists() {
+				return false;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return true;
+			}
+		};
+		Resource location = new FileSystemResource(tempDir.toFile().getAbsolutePath() + "/") {
+			@Override
+			public Resource createRelative(String relativePath) {
+				return new FileSystemResource(missing);
+			}
+		};
+
+		Resource actual = this.resolver.resolveResource(null, "missing.css", Collections.singletonList(location), null);
+
+		assertThat(actual).isNull();
+		assertThat(canReadCalled).isFalse();
 	}
 
 }

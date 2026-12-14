@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
@@ -301,6 +302,35 @@ public class PathResourceLookupFunctionTests {
 			String pathToUse = StringUtils.replace(relativePath, "\\", "/");
 			return new BackslashSeparatorFileSystemResource(StringUtils.applyRelativePath(getPath(), pathToUse));
 		}
+	}
+
+	@Test  // CVE-2026-22745
+	public void shouldCheckExistsBeforeIsReadable(@TempDir Path tempDir) throws Exception {
+		AtomicBoolean canReadCalled = new AtomicBoolean();
+		File missing = new File(tempDir.toFile(), "missing.txt") {
+			@Override
+			public boolean exists() {
+				return false;
+			}
+			@Override
+			public boolean canRead() {
+				canReadCalled.set(true);
+				return true;
+			}
+		};
+		Resource location = new FileSystemResource(tempDir.toFile().getAbsolutePath() + "/") {
+			@Override
+			public Resource createRelative(String relativePath) {
+				return new FileSystemResource(missing);
+			}
+		};
+
+		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**", location);
+		MockHttpServletRequest servletRequest = new MockHttpServletRequest("GET", "/resources/missing.txt");
+		ServerRequest request = new DefaultServerRequest(servletRequest, Collections.emptyList());
+
+		assertThat(function.apply(request)).isEmpty();
+		assertThat(canReadCalled).isFalse();
 	}
 
 }
